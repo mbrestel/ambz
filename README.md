@@ -11,10 +11,11 @@ Userscripts for the Apple Music web app (music.apple.com). Both load a playlist'
 - Single click on a row plays the song.
 - Apple's own list stays untouched underneath.
 
-**v2 (0.4.0) – `ambz.user-v2.js`: built into the page**
+**v2 (0.5.0) – `ambz.user-v2.js`: built into the page**
 
 - Full list replaces Apple's list in place and copies its look and column layout.
 - Search field and sort button sit in the header row next to play and shuffle; column headers sort too.
+- Refresh button (circular arrow, next to sort) loads the playlist again, e.g. after songs were added to it elsewhere. The current list, search and sort stay in place while it loads; a short note says how many songs are new. Songs added through the script's own "Add to Playlist" show up without a refresh.
 - Double-click a row or click its artwork to play, as in Apple's list.
 - Song title, artist and album are links to their pages (opened inside the app, playback keeps running).
 - "…" button and right-click menu per song: play next, play last, add to playlist, add to library, favourite, go to song/album/artist, copy link, copy Spotify link, remove from playlist (own playlists only).

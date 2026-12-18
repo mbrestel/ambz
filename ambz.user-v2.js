@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ambzv6 – Apple Music playlist search & sort
 // @namespace    ambzv6
-// @version      0.4.0
+// @version      0.5.0
 // @description  Replaces a playlist's song list with a complete one (no lazy loading) and adds search, sorting, links and a song menu.
 // @match        https://music.apple.com/*
 // @match        https://beta.music.apple.com/*
@@ -49,7 +49,8 @@
         search: 'In Playlist suchen', sort: 'Sortieren', loading: 'Lade …', error: 'Laden fehlgeschlagen',
         pos: 'Playlist-Reihenfolge', title: 'Titel', artist: 'Künstler:in', album: 'Album', dur: 'Dauer',
         release: 'Erscheinungsdatum', added: 'Hinzugefügt am', asc: 'Aufsteigend', desc: 'Absteigend',
-        native: 'Originalliste anzeigen', reload: 'Neu laden', none: 'Keine passenden Titel',
+        native: 'Originalliste anzeigen', refresh: 'Playlist aktualisieren', none: 'Keine passenden Titel',
+        refreshed: (n) => (n === 0 ? 'Keine neuen Titel' : n === 1 ? '1 neuer Titel' : `${n} neue Titel`),
         more: 'Mehr', back: 'Zurück', playNext: 'Als Nächstes abspielen', playLast: 'Zuletzt abspielen',
         addToPlaylist: 'Zu Playlist hinzufügen', addToLibrary: 'Zur Mediathek hinzufügen', favorite: 'Als Favorit markieren',
         goSong: 'Titel anzeigen', goAlbum: 'Album anzeigen', goArtist: 'Künstler:in anzeigen', copyLink: 'Link kopieren',
@@ -68,7 +69,8 @@
         search: 'Search in playlist', sort: 'Sort', loading: 'Loading…', error: 'Loading failed',
         pos: 'Playlist order', title: 'Song', artist: 'Artist', album: 'Album', dur: 'Time',
         release: 'Release date', added: 'Date added', asc: 'Ascending', desc: 'Descending',
-        native: 'Show original list', reload: 'Reload', none: 'No matching songs',
+        native: 'Show original list', refresh: 'Refresh playlist', none: 'No matching songs',
+        refreshed: (n) => (n === 0 ? 'No new songs' : n === 1 ? '1 new song' : `${n} new songs`),
         more: 'More', back: 'Back', playNext: 'Play Next', playLast: 'Play Last',
         addToPlaylist: 'Add to Playlist', addToLibrary: 'Add to Library', favorite: 'Mark as Favorite',
         goSong: 'Go to Song', goAlbum: 'Go to Album', goArtist: 'Go to Artist', copyLink: 'Copy Link',
@@ -111,9 +113,10 @@
     }
   }
 
-  async function apiGet(path, params) {
+  // MusicKit passes only headers, method and body on to fetch (no fetch options like `cache`).
+  async function apiGet(path, params, headers) {
     const mk = await waitForMK();
-    const res = params ? await mk.api.music(path, toPage(params)) : await mk.api.music(path);
+    const res = await mk.api.music(path, params ? toPage(params) : undefined, headers ? toPage({ headers }) : undefined);
     return fromPage(res.data);
   }
 
@@ -173,7 +176,12 @@
     const base = pl.library
       ? `/v1/me/library/playlists/${pl.id}/tracks`
       : `/v1/catalog/${sf}/playlists/${pl.id}/tracks`;
-    const page = (offset) => apiGet(`${base}?limit=${PAGE_SIZE}&offset=${offset}`);
+    // Apple lets the browser keep track lists for 60 s (Cache-Control: max-age=60),
+    // so a refresh right after a load would get the old list back. "no-cache" makes
+    // the browser check with Apple every time: an unchanged list costs only a 304.
+    // (A cache-busting query parameter is not an option: the API answers it with 400.)
+    const page = (offset) =>
+      apiGet(`${base}?limit=${PAGE_SIZE}&offset=${offset}`, null, { 'Cache-Control': 'no-cache' });
 
     const first = await page(0);
     let items = first.data || [];
@@ -267,7 +275,7 @@
     }
     .ambz-actions .ambz-search {
       display: flex; align-items: center; gap: 6px; box-sizing: border-box;
-      width: 200px; height: 36px; padding: 0 12px; border-radius: 18px; cursor: text;
+      width: 200px; min-width: 0; height: 36px; padding: 0 12px; border-radius: 18px; cursor: text;
       background-color: var(--button-circle-background-color, rgba(128,128,128,.14));
       border: .75px solid var(--button-circle-border-color, rgba(128,128,128,.1));
       color: var(--keyColor, var(--systemPrimary, inherit));
@@ -295,6 +303,11 @@
       content: ""; position: absolute; top: 6px; inset-inline-end: 6px;
       width: 6px; height: 6px; border-radius: 50%; background: currentColor;
     }
+    /* refresh in progress */
+    .ambz-actions .ambz-circle.ambz-busy { cursor: progress; }
+    .ambz-actions .ambz-circle.ambz-busy svg { animation: ambz-spin .9s linear infinite; }
+    @keyframes ambz-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .ambz-actions .ambz-circle.ambz-busy svg { animation: none; opacity: .45; } }
 
     /* ---- sort menu ---- */
     .ambz-menu {
@@ -459,6 +472,7 @@
   }
   const ICON_SEARCH = [['circle', { cx: '7', cy: '7', r: '4.4' }], ['path', { d: 'M10.4 10.4 14 14' }]];
   const ICON_SORT = [['path', { d: 'M5 13V3M5 3 2.4 5.6M5 3l2.6 2.6M11 3v10M11 13l-2.6-2.6M11 13l2.6-2.6' }]];
+  const ICON_REFRESH = [['path', { d: 'M12.33 9.64A5.2 5.2 0 1 1 11.08 4.32L13.76 6.84M13.76 3.38v3.46h-3.47' }]];
 
   // ---------------------------------------------------------------- UI
   const HEAD_COLS = ['title', 'artist', 'album', 'dur'];
@@ -481,7 +495,10 @@
       class: 'ambz-circle', type: 'button', title: T.sort, 'aria-label': T.sort,
       'aria-haspopup': 'menu', 'aria-expanded': 'false',
     }, icon(ICON_SORT));
-    const actions = h('div', { class: 'ambz-actions' }, searchBox, sortBtn);
+    const refreshBtn = h('button', {
+      class: 'ambz-circle', type: 'button', title: T.refresh, 'aria-label': T.refresh,
+    }, icon(ICON_REFRESH));
+    const actions = h('div', { class: 'ambz-actions' }, searchBox, sortBtn, refreshBtn);
 
     // Keep Apple Music's own shortcuts (space = play/pause, …) from firing while typing.
     search.addEventListener('keydown', (e) => {
@@ -505,6 +522,10 @@
     sortBtn.addEventListener('click', () => {
       if (ui.menu && ui.menuAnchor && ui.menuAnchor.el === sortBtn) closeMenu();
       else showMenu({ el: sortBtn }, sortItems());
+    });
+    // Fetches the playlist again, e.g. after songs were added to it elsewhere.
+    refreshBtn.addEventListener('click', () => {
+      if (state.pl && !state.loading) load(state.pl, true);
     });
 
     // -- list
@@ -553,7 +574,7 @@
 
     const toastEl = h('div', { class: 'ambz-toast', role: 'status' });
     ui = {
-      search, searchBox, sortBtn, actions, info, head, headCols, body, root,
+      search, searchBox, sortBtn, refreshBtn, actions, info, head, headCols, body, root,
       menu: null, menuAnchor: null, justClosed: null, toast: toastEl,
     };
   }
@@ -671,15 +692,6 @@
           state.showNative = !state.showNative;
           sync();
         },
-      },
-      {
-        label: T.reload,
-        run: () => {
-          if (state.pl) {
-            cache.delete(state.pl.id);
-            load(state.pl);
-          }
-        },
       }
     );
     return items;
@@ -730,6 +742,8 @@
     ui.search.placeholder = state.error ? T.error : state.loading ? state.progress || T.loading : T.search;
     ui.searchBox.title = state.error || '';
     ui.sortBtn.classList.toggle('ambz-active', settings.sort !== 'pos' || settings.desc);
+    ui.refreshBtn.classList.toggle('ambz-busy', state.loading);
+    ui.refreshBtn.setAttribute('aria-busy', String(state.loading));
     for (const col of ui.headCols) {
       const on = settings.sort === col.dataset.key;
       col.classList.toggle('ambz-sorted', on);
@@ -961,9 +975,11 @@
 
   // The three write requests below use the same paths and bodies as Apple Music's own web app.
   const addToPlaylist = (t, p) =>
-    act(T.addedTo(p.name), () =>
-      apiSend('POST', `/v1/me/library/playlists/${p.id}/tracks`, { representation: 'resources' },
-        { data: [{ id: t.id, type: t.type }] }));
+    act(T.addedTo(p.name), async () => {
+      await apiSend('POST', `/v1/me/library/playlists/${p.id}/tracks`, { representation: 'resources' },
+        { data: [{ id: t.id, type: t.type }] });
+      cache.delete(p.id); // that playlist loads fresh next time it is opened
+    });
 
   const addToLibrary = (t) =>
     act(T.addedLibrary, () =>
@@ -1284,13 +1300,20 @@
   }
 
   // ---------------------------------------------------------------- loading / routing
-  async function load(pl) {
+  // fresh: ignore the cache and fetch the playlist again (the refresh button).
+  // A list that is already on screen stays there, with its search and sort,
+  // until the new one has arrived.
+  async function load(pl, fresh = false) {
     const loadId = ++state.loadId;
+    const keep = fresh && state.ready && state.tracks.length > 0;
+    const before = keep ? state.tracks : null;
     state.error = '';
     state.progress = '';
-    state.ready = false;
-    state.tracks = [];
-    if (cache.has(pl.id)) {
+    if (!keep) {
+      state.ready = false;
+      state.tracks = [];
+    }
+    if (!fresh && cache.has(pl.id)) {
       state.tracks = cache.get(pl.id);
       state.loading = false;
     } else {
@@ -1313,10 +1336,33 @@
       }
       state.loading = false;
     }
+    if (before) {
+      if (state.error) {
+        // Refresh failed: keep showing the list we had.
+        toast(`${T.failed} (${state.error})`);
+        state.error = '';
+        updateControls();
+        return;
+      }
+      toast(T.refreshed(countAdded(before, state.tracks)));
+    }
     state.ready = !state.error;
     state.readyAt = Date.now();
     render();
     sync();
+  }
+
+  // Songs in `after` that were not in `before` (a song may be in a playlist more than once).
+  function countAdded(before, after) {
+    const left = new Map();
+    for (const t of before) left.set(t.id, (left.get(t.id) || 0) + 1);
+    let added = 0;
+    for (const t of after) {
+      const n = left.get(t.id) || 0;
+      if (n) left.set(t.id, n - 1);
+      else added++;
+    }
+    return added;
   }
 
   function onRoute() {
