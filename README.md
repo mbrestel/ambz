@@ -11,7 +11,7 @@ Userscripts for the Apple Music web app (music.apple.com). Both load a playlist'
 - Single click on a row plays the song.
 - Apple's own list stays untouched underneath.
 
-**v2 (0.5.0) – `ambz.user-v2.js`: built into the page**
+**v2 (0.6.0) – `ambz.user-v2.js`: built into the page**
 
 - Full list replaces Apple's list in place and copies its look and column layout.
 - Search field and sort button sit in the header row next to play and shuffle; column headers sort too.
@@ -19,6 +19,7 @@ Userscripts for the Apple Music web app (music.apple.com). Both load a playlist'
 - Double-click a row or click its artwork to play, as in Apple's list.
 - Song title, artist and album are links to their pages (opened inside the app, playback keeps running).
 - "…" button and right-click menu per song: play next, play last, add to playlist, add to library, favourite, go to song/album/artist, copy link, copy Spotify link, remove from playlist (own playlists only).
+- Paste a Spotify song link (Ctrl+V) anywhere in Apple Music to open that song: play now, play next/last, add to playlist or library, go to its page, copy its Apple Music link. See below.
 - Reordering songs is not built in. Use "Originalliste anzeigen" in the sort menu to get Apple's list back for that.
 
 ### Spotify link (v2)
@@ -29,6 +30,16 @@ Userscripts for the Apple Music web app (music.apple.com). Both load a playlist'
 2. On first use the script asks for the app's Client ID and Client Secret and keeps them in Violentmonkey's storage.
 
 If the song isn't found, a Spotify search link is copied instead. Wrong credentials are forgotten automatically, so the next click asks again.
+
+### Spotify song link → Apple Music (v2)
+
+Copy a song's link in Spotify ("Share → Copy Song Link") and press Ctrl+V anywhere in Apple Music: on any page with no text field selected, or in a search field (the playlist search or Apple's own). A menu opens with the song it found.
+
+- The song is matched by its ISRC (the recording's code), so it is the same recording, preferring the release with the same album name as on Spotify.
+- If Apple Music has no song with that ISRC, it searches by title and artist. A song with the same title, artist and length is taken directly; otherwise you pick from a short list.
+- Works with `open.spotify.com/track/…` links (also with `?si=…`), `spotify:track:…` and the short `spotify.link/…` links. Album, playlist and artist links are not supported.
+- Uses the same Spotify app credentials as "Spotify-Link kopieren".
+- Pasting into other text fields (such as a playlist description) is left alone, so the link goes in as text.
 
 ## Both versions
 

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ambzv6 – Apple Music playlist search & sort
 // @namespace    ambzv6
-// @version      0.5.0
-// @description  Replaces a playlist's song list with a complete one (no lazy loading) and adds search, sorting, links and a song menu.
+// @version      0.6.0
+// @description  Replaces a playlist's song list with a complete one (no lazy loading) and adds search, sorting, links and a song menu. Paste a Spotify song link to find the song on Apple Music.
 // @match        https://music.apple.com/*
 // @match        https://beta.music.apple.com/*
 // @grant        GM_addStyle
@@ -12,6 +12,9 @@
 // @grant        GM_setClipboard
 // @connect      accounts.spotify.com
 // @connect      api.spotify.com
+// @connect      open.spotify.com
+// @connect      spotify.link
+// @connect      spotify.app.link
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -62,6 +65,10 @@
         askSpotifyId: 'Spotify Client ID\n(developer.spotify.com/dashboard → deine App → Settings)',
         askSpotifySecret: 'Spotify Client Secret',
         noPlaylists: 'Keine bearbeitbaren Playlists', addedTo: (name) => `Zu „${name}“ hinzugefügt`,
+        playNow: 'Jetzt abspielen', spotifyLooking: 'Suche den Spotify-Song bei Apple Music …',
+        spotifyOnlySongs: 'Nur Links zu einzelnen Songs werden unterstützt', spotifyGone: 'Song bei Spotify nicht gefunden',
+        spotifyPick: (name, artist) => `Kein exakter Treffer für „${name}“ (${artist}). Meintest du:`,
+        spotifyMissing: (name, artist) => `„${name}“ (${artist}) gibt es bei Apple Music nicht`,
         count: (n, total) => `${n} von ${total} Titeln`,
         progress: (done, total) => (total ? `Lade ${done} / ${total} …` : `Lade ${done} …`),
       }
@@ -82,6 +89,10 @@
         askSpotifyId: 'Spotify Client ID\n(developer.spotify.com/dashboard → your app → Settings)',
         askSpotifySecret: 'Spotify Client Secret',
         noPlaylists: 'No editable playlists', addedTo: (name) => `Added to “${name}”`,
+        playNow: 'Play Now', spotifyLooking: 'Looking up the Spotify song on Apple Music…',
+        spotifyOnlySongs: 'Only links to single songs are supported', spotifyGone: 'Song not found on Spotify',
+        spotifyPick: (name, artist) => `No exact match for “${name}” (${artist}). Did you mean:`,
+        spotifyMissing: (name, artist) => `“${name}” (${artist}) is not on Apple Music`,
         count: (n, total) => `${n} of ${total} songs`,
         progress: (done, total) => (total ? `Loading ${done} / ${total}…` : `Loading ${done}…`),
       };
@@ -326,6 +337,13 @@
     .ambz-menu { max-width: 340px; max-height: min(70vh, 560px); overflow-y: auto; }
     .ambz-menu .ambz-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ambz-menu .ambz-note { padding: 7px 10px; opacity: .6; }
+    /* the song a pasted Spotify link was matched to */
+    .ambz-menu .ambz-mhead { display: flex; align-items: center; gap: 10px; padding: 6px 10px 8px; min-width: 0; }
+    .ambz-menu .ambz-mhead img { flex: none; width: 40px; height: 40px; border-radius: 5px; object-fit: cover; }
+    .ambz-menu .ambz-mtext { min-width: 0; }
+    .ambz-menu .ambz-mtitle, .ambz-menu .ambz-msub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ambz-menu .ambz-mtitle { font-weight: 600; }
+    .ambz-menu .ambz-msub { opacity: .65; }
 
     /* ---- short confirmation after a song action ---- */
     .ambz-toast {
@@ -617,13 +635,19 @@
     return 0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2] > 140; // light text means dark page
   }
 
-  // items: null = separator, { note } = plain text, { label, checked, keep, run } = entry.
-  // "keep" leaves the menu open (the entry swaps the menu's content).
+  // items: null = separator, { note } = plain text, { head, sub, art } = song heading,
+  // { label, checked, keep, run } = entry. "keep" leaves the menu open (the entry swaps the menu's content).
   function fillMenu(menu, items) {
     menu.textContent = '';
     for (const it of items) {
       if (!it) {
         menu.append(h('div', { class: 'ambz-sep' }));
+      } else if (it.head) {
+        menu.append(h('div', { class: 'ambz-mhead' },
+          it.art ? h('img', { src: it.art, alt: '' }) : null,
+          h('div', { class: 'ambz-mtext' },
+            h('div', { class: 'ambz-mtitle', title: it.head }, it.head),
+            it.sub ? h('div', { class: 'ambz-msub', title: it.sub }, it.sub) : null)));
       } else if (it.note) {
         menu.append(h('div', { class: 'ambz-note' }, it.note));
       } else {
@@ -836,6 +860,18 @@
     play(i);
   }
 
+  // Replaces the queue with this one song and starts it.
+  async function playNow(t) {
+    try {
+      const mk = await waitForMK();
+      await mk.setQueue(toPage(kindOf(t) === 'music-videos' ? { musicVideo: t.id } : { song: t.id }));
+      await mk.play();
+    } catch (e) {
+      console.error('[ambz] playback failed', e);
+      toast(`${T.failed} (${errText(e)})`);
+    }
+  }
+
   function errText(e) {
     try {
       return String((e && (e.message || e.name)) || e);
@@ -850,7 +886,8 @@
 
   function storefront() {
     const mk = getMK();
-    return (state.pl && state.pl.storefront) || (mk && mk.storefrontId) || 'us';
+    const inUrl = location.pathname.match(/^\/([a-z]{2})\//);
+    return (state.pl && state.pl.storefront) || (inUrl && inUrl[1]) || (mk && mk.storefrontId) || 'us';
   }
 
   // Moves to another page inside Apple Music's own app. Following a normal link
@@ -1113,6 +1150,134 @@
     }
   }
 
+  // ---------------------------------------------------------------- Spotify link → Apple Music
+  // Pasting a Spotify song link looks the song up on Spotify, finds the same
+  // recording on Apple Music by its ISRC and opens a menu to play, queue or open it.
+  const SPOTIFY_LINK = /\bopen\.spotify\.com\/|\bspotify\.(?:app\.)?link\/|\bspotify:[a-z]+:/i;
+  const SPOTIFY_TRACK = /(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/i;
+  const SPOTIFY_SHORT = /https?:\/\/spotify\.(?:app\.)?link\/[A-Za-z0-9]+/i;
+
+  // The Spotify track id in a pasted text. Short links (spotify.link, from the
+  // mobile app) are followed to the page they point to.
+  async function spotifyTrackId(text) {
+    const m = text.match(SPOTIFY_TRACK);
+    if (m) return m[1];
+    const short = text.match(SPOTIFY_SHORT);
+    if (!short) return null;
+    const r = await gmRequest({ url: short[0] });
+    const found = String(r.finalUrl || '').match(SPOTIFY_TRACK) || String(r.responseText || '').match(SPOTIFY_TRACK);
+    return found ? found[1] : null;
+  }
+
+  // Title, artists, album, length and ISRC of a Spotify track; null if the user cancels the login prompt.
+  async function spotifyTrack(id) {
+    for (let attempt = 0; ; attempt++) {
+      const token = await getSpotifyToken();
+      if (!token) return null;
+      const r = await gmRequest({
+        url: `https://api.spotify.com/v1/tracks/${id}`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (r.status === 401 && attempt === 0) {
+        spotifyToken = null; // token expired: fetch a new one and try once more
+        continue;
+      }
+      if (r.status === 400 || r.status === 404) throw new Error(T.spotifyGone);
+      if (r.status !== 200) throw new Error(`Spotify HTTP ${r.status}`);
+      const j = JSON.parse(r.responseText);
+      const artists = (j.artists || []).map((a) => a.name).filter(Boolean);
+      return {
+        name: j.name || '',
+        artists,
+        artist: artists.join(', '),
+        album: (j.album && j.album.name) || '',
+        dur: j.duration_ms || 0,
+        isrc: (j.external_ids && j.external_ids.isrc) || '',
+      };
+    }
+  }
+
+  // Album name without Apple's " - Single" / " - EP" ending, to compare it with Spotify's.
+  const albumKey = (s) => norm(s).replace(/\s+-\s+(?:single|ep)$/, '').trim();
+
+  // The Apple Music song for a Spotify track: { track } when sure, otherwise { choices }.
+  async function findOnApple(sp) {
+    const sf = storefront();
+    const album = albumKey(sp.album);
+    const pick = (list) => list.find((t) => albumKey(t.album) === album) || list[0];
+    if (sp.isrc) {
+      // The ISRC names the recording, which can be on several releases (single, album, deluxe).
+      const r = await apiGet(`/v1/catalog/${sf}/songs`, { 'filter[isrc]': sp.isrc });
+      const songs = (r.data || []).map(toTrack).filter((t) => t.playable);
+      if (songs.length) return { track: pick(songs) };
+    }
+    // No ISRC match: search by title and main artist.
+    const r = await apiGet(`/v1/catalog/${sf}/search`, {
+      term: `${sp.name} ${sp.artists[0] || ''}`.trim(), types: 'songs', limit: 8,
+    });
+    const choices = ((r.results && r.results.songs && r.results.songs.data) || []).map(toTrack);
+    // Same title, same main artist and (nearly) the same length: that is the song.
+    const title = norm(sp.name);
+    const artist = norm(sp.artists[0]);
+    const sure = choices.filter((t) =>
+      norm(t.title) === title && norm(t.artist).includes(artist) && Math.abs(t.dur - sp.dur) <= 2000);
+    return sure.length ? { track: pick(sure) } : { choices };
+  }
+
+  // Menu for a song found through a Spotify link. extra: entries above it (a "Back" entry).
+  function linkedSongItems(t, anchor, extra) {
+    const items = () => [
+      ...(extra || []),
+      { head: t.title, sub: [t.artist, t.album].filter(Boolean).join(' – '), art: t.art },
+      null,
+      { label: T.playNow, run: () => playNow(t) },
+      ...trackItems(t, anchor, items),
+    ];
+    return items();
+  }
+
+  async function openSpotifyLink(text, anchor) {
+    showMenu(anchor, [{ note: T.spotifyLooking }]);
+    const menu = ui.menu;
+    const show = (items) => {
+      if (ui.menu !== menu) return; // closed or replaced in the meantime
+      fillMenu(menu, items);
+      placeMenu();
+    };
+    try {
+      const id = await spotifyTrackId(text);
+      if (!id) {
+        show([{ note: T.spotifyOnlySongs }]);
+        return;
+      }
+      const sp = await spotifyTrack(id);
+      if (!sp) {
+        if (ui.menu === menu) closeMenu(); // login prompt cancelled
+        return;
+      }
+      const found = await findOnApple(sp);
+      if (found.track) {
+        found.track.spotify = `https://open.spotify.com/track/${id}`; // "Copy Spotify Link" needs no lookup
+        show(linkedSongItems(found.track, anchor));
+      } else if (found.choices.length) {
+        const list = () => [
+          { note: T.spotifyPick(sp.name, sp.artist) },
+          null,
+          ...found.choices.map((t) => ({
+            label: `${t.title} – ${t.artist}`, keep: true,
+            run: () => show(linkedSongItems(t, anchor, [{ label: `‹ ${T.back}`, keep: true, run: () => show(list()) }, null])),
+          })),
+        ];
+        show(list());
+      } else {
+        show([{ note: T.spotifyMissing(sp.name, sp.artist) }]);
+      }
+    } catch (e) {
+      console.error('[ambz] Spotify link lookup failed', e);
+      show([{ note: `${T.failed} (${errText(e)})` }]);
+    }
+  }
+
   // The user's own (editable) playlists, cached for two minutes.
   let playlistCache = null;
   async function loadPlaylists() {
@@ -1133,13 +1298,14 @@
     return list;
   }
 
-  function trackItems(t, anchor) {
+  // back: what the playlist picker's "Back" returns to (default: this menu).
+  function trackItems(t, anchor, back) {
     const cid = catalogIdOf(t);
     const items = [
       { label: T.playNext, run: () => enqueue(t, true) },
       { label: T.playLast, run: () => enqueue(t, false) },
       null,
-      { label: `${T.addToPlaylist} …`, keep: true, run: () => pickPlaylist(t, anchor) },
+      { label: `${T.addToPlaylist} …`, keep: true, run: () => pickPlaylist(t, anchor, back) },
     ];
     if (cid && !t.library) items.push({ label: T.addToLibrary, run: () => addToLibrary(t) });
     items.push({ label: T.favorite, run: () => favorite(t) }, null);
@@ -1164,13 +1330,13 @@
   }
 
   // Swaps the open song menu's content for the list of playlists.
-  async function pickPlaylist(t, anchor) {
+  async function pickPlaylist(t, anchor, backTo) {
     const menu = ui.menu;
     if (!menu) return;
     const back = {
       label: `‹ ${T.back}`, keep: true,
       run: () => {
-        fillMenu(menu, trackItems(t, anchor));
+        fillMenu(menu, backTo ? backTo() : trackItems(t, anchor));
         placeMenu();
       },
     };
@@ -1289,7 +1455,8 @@
 
   function sync() {
     if (!state.pl) {
-      closeMenu();
+      // No closeMenu() here: sync runs constantly, and a menu opened from a pasted
+      // Spotify link must stay open on any page. Changing pages closes menus (onRoute).
       unhideNative();
       ui.root.remove();
       ui.actions.remove();
@@ -1417,6 +1584,19 @@
       closeMenu();
     }, true);
     window.addEventListener('resize', closeMenu);
+    // A pasted Spotify song link opens the matching Apple Music song. Only search
+    // fields and spots outside any text field react, so a link can still be pasted
+    // as text elsewhere (into a playlist description, for example).
+    document.addEventListener('paste', (e) => {
+      const text = ((e.clipboardData && e.clipboardData.getData('text/plain')) || '').trim();
+      if (!text || text.length > 300 || !SPOTIFY_LINK.test(text)) return;
+      const el = e.target instanceof Element ? e.target : null;
+      const field = el && (el.closest('input, textarea') || (el.isContentEditable ? el : null));
+      if (field && !(field.tagName === 'INPUT' && field.type === 'search')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openSpotifyLink(text, field ? { el: field } : { x: window.innerWidth / 2 - 140, y: window.innerHeight * 0.22 });
+    }, true);
     document.addEventListener('scroll', (e) => {
       // Scrolling the page closes a menu; scrolling inside a long menu must not.
       if (ui.menu && e.target instanceof Node && ui.menu.contains(e.target)) return;
